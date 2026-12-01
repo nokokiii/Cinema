@@ -19,7 +19,9 @@ export default function SeatMapClient({
   const router = useRouter();
   const [selectedSeats, setSelectedSeats] = useState<string[]>([]);
 
-  const rows = ["A", "B", "C", "D", "E", "F", "G", "H"];
+  // Derived from the event's own seats rather than hardcoded, so a differently-shaped venue
+  // (e.g. the 2-seat waitlist-test event) doesn't render empty rows for letters it has none of.
+  const rows = [...new Set(allSeats.map((seatId) => seatId.charAt(0)))].sort();
 
   const parseSeat = (seatId: string) => ({
     row: seatId.charAt(0),
