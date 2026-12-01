@@ -2,10 +2,12 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { getTakenSeats } from "@/app/lib/events-service";
+import { getTakenSeats, isEventSoldOut } from "@/app/lib/events-service";
+import { advanceWaitlistForEvent } from "@/app/lib/waitlist-service";
 import { getCachedEventById } from "@/app/lib/cached-events";
 import SiteHeader from "@/app/components/site-header";
 import SeatMapClient from "./seat-map-client";
+import WaitlistClient from "./waitlist-client";
 
 export const instant = false;
 
@@ -17,7 +19,12 @@ async function EventDetailsContent({ eventId }: { eventId: string }) {
     notFound();
   }
 
+  // Etap IV: lazy, read-triggered seat-freed detection — viewing this event is exactly the
+  // moment that should surface a seat freeing up (see waitlist-service.ts's module comment).
+  await advanceWaitlistForEvent(eventId);
+
   const takenSeats = await getTakenSeats(eventId);
+  const soldOut = isEventSoldOut(event, takenSeats);
 
   const date = new Date(event.startsAt);
   const dateFormatted = date.toLocaleDateString("pl-PL", {
@@ -39,6 +46,10 @@ async function EventDetailsContent({ eventId }: { eventId: string }) {
           {dateFormatted}, {timeFormatted}
         </p>
       </div>
+
+      {soldOut && (
+        <WaitlistClient eventId={event._id} />
+      )}
 
       <SeatMapClient
         eventId={event._id}
