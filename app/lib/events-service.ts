@@ -65,6 +65,19 @@ export const INITIAL_EVENTS: EventDocument[] = [
     genre: "Biograficzny / Dramat",
     priceMinor: 3200,
   },
+  {
+    // Etap IV: fixed test event with exactly 2 seats, per the project brief, for exercising
+    // the sold-out / waitlist flow without needing to fill an 80-seat hall first.
+    _id: "waitlist-test",
+    title: "Pokaz testowy (lista oczekujących)",
+    startsAt: "2026-11-23T20:00:00.000Z",
+    hall: "Sala testowa",
+    seats: ["A1", "A2"],
+    description: "Wydarzenie testowe z dokładnie dwoma miejscami, do testowania listy oczekujących.",
+    durationMinutes: 90,
+    genre: "Test",
+    priceMinor: 3200,
+  },
 ];
 
 /**
@@ -528,9 +541,12 @@ export async function getReservationDetails(idOrCode: string): Promise<{
 /**
  * First caller to observe a reservation as expired (any read goes through here) marks it
  * EXPIRED and, if it had spent loyalty points, refunds them exactly once — guarded by an
- * atomic conditional update so a concurrent read can't double-refund.
+ * atomic conditional update so a concurrent read can't double-refund. Returns whether THIS
+ * call was the one that performed the finalization (false if it lost a race, or if the
+ * reservation was already finalized) — callers that react to "a seat just freed up" (Etap IV
+ * waitlist) must only act on true, or two racing callers could both think they own the seat.
  */
-async function finalizeExpiredReservation(db: Db | null, reservation: ReservationDocument): Promise<void> {
+async function finalizeExpiredReservation(db: Db | null, reservation: ReservationDocument): Promise<boolean> {
   const pointsToRefund = reservation.pointsUsed ?? 0;
 
   if (db) {
@@ -538,9 +554,9 @@ async function finalizeExpiredReservation(db: Db | null, reservation: Reservatio
       { _id: reservation._id, status: "RESERVED", pointsRefunded: { $ne: true } },
       { $set: { status: "EXPIRED", pointsRefunded: true } }
     );
-    if (result.modifiedCount !== 1) return;
+    if (result.modifiedCount !== 1) return false;
   } else {
-    if (reservation.status !== "RESERVED" || reservation.pointsRefunded) return;
+    if (reservation.status !== "RESERVED" || reservation.pointsRefunded) return false;
     reservation.status = "EXPIRED";
     reservation.pointsRefunded = true;
   }
@@ -549,6 +565,70 @@ async function finalizeExpiredReservation(db: Db | null, reservation: Reservatio
     await getLoyaltyProvider()
       .adjustBalance(reservation.email, pointsToRefund)
       .catch((error) => console.warn("[loyalty] Failed to refund points for expired reservation:", error));
+  }
+  return true;
+}
+
+export interface FreedSeat {
+  seatId: string;
+  reservationId: string;
+}
+
+/**
+ * Scans every RESERVED reservation for an event that's now past its expiresAt, finalizes
+ * each (same guarantee as finalizeExpiredReservation above), and returns which seats were
+ * actually freed by this call. Etap IV's waitlist uses this as its one hook into "a seat
+ * just became available" — it is read-triggered (called from the event/waitlist status
+ * routes), not cron-driven, since Vercel's free-tier cron only runs once a day.
+ */
+export async function finalizeExpiredReservationsForEvent(eventId: string): Promise<FreedSeat[]> {
+  const db = await getDb();
+  const now = new Date();
+  const freed: FreedSeat[] = [];
+
+  const candidates = db
+    ? await db
+        .collection<ReservationDocument>("reservations")
+        .find({ eventId, status: "RESERVED", expiresAt: { $lte: now } })
+        .toArray()
+    : getMemoryStore().reservations.filter(
+        (r) => r.eventId === eventId && r.status === "RESERVED" && new Date(r.expiresAt) <= now
+      );
+
+  for (const reservation of candidates) {
+    const wasFreedByThisCall = await finalizeExpiredReservation(db, reservation);
+    if (wasFreedByThisCall) {
+      for (const seatId of reservation.seatIds) freed.push({ seatId, reservationId: reservation._id });
+    }
+  }
+
+  return freed;
+}
+
+/** Pure helper: an event is sold out once every seat is purchased or validly reserved. */
+export function isEventSoldOut(event: EventDocument, takenSeats: string[]): boolean {
+  return takenSeats.length >= event.seats.length;
+}
+
+/**
+ * Forces a still-RESERVED reservation to expire immediately instead of waiting out its TTL
+ * (Etap IV: a customer leaving the waitlist, or a bounced offer e-mail, both mean the seat
+ * should go back into the pool right away). A later read still goes through the normal
+ * finalize-on-read path, so points get refunded exactly once the same way as any other
+ * expiry.
+ */
+export async function forceExpireReservationNow(reservationId: string): Promise<void> {
+  const db = await getDb();
+  const now = new Date(0);
+  if (db) {
+    await db
+      .collection<ReservationDocument>("reservations")
+      .updateOne({ _id: reservationId, status: "RESERVED" }, { $set: { expiresAt: now } });
+    return;
+  }
+  const reservation = getMemoryStore().reservations.find((r) => r._id === reservationId);
+  if (reservation && reservation.status === "RESERVED") {
+    reservation.expiresAt = now;
   }
 }
 

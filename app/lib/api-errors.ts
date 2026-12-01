@@ -7,6 +7,8 @@ const SERVICE_ERRORS: Record<string, { status: number; error: string }> = {
   SEAT_ALREADY_TAKEN: { status: 409, error: "Seat is already reserved or purchased" },
   RESERVATION_NOT_FOUND: { status: 404, error: "Reservation not found" },
   RESERVATION_EXPIRED: { status: 410, error: "Reservation expired, seat returned to pool" },
+  EVENT_NOT_SOLD_OUT: { status: 400, error: "Event is not sold out" },
+  WAITLIST_ENTRY_NOT_FOUND: { status: 404, error: "Waitlist entry not found" },
 };
 
 export function apiError(status: number, error: string): NextResponse {

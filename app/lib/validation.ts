@@ -12,6 +12,7 @@ const NAME_MIN_LENGTH = 2;
 const NAME_MAX_LENGTH = 100;
 
 const RESERVATION_FIELDS = new Set(["eventId", "seatId", "seatIds", "customerName", "email"]);
+const WAITLIST_JOIN_FIELDS = new Set(["email", "customerName"]);
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -36,6 +37,62 @@ export function isValidEmail(value: unknown): value is string {
  */
 export function isValidReservationIdOrCode(value: unknown): value is string {
   return typeof value === "string" && (UUID_PATTERN.test(value) || TICKET_CODE_PATTERN.test(value));
+}
+
+/** A waitlist entry id is a plain UUID (no ticket-code alias, unlike a reservation). */
+export function isValidWaitlistId(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
+
+function validateNameAndEmail(
+  customerName: unknown,
+  email: unknown
+): ValidationResult<{ customerName: string; email: string }> {
+  if (typeof customerName !== "string") {
+    return { ok: false, error: "customerName must be a string" };
+  }
+  const trimmedName = customerName.trim();
+  if (trimmedName.length < NAME_MIN_LENGTH || trimmedName.length > NAME_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `customerName must be between ${NAME_MIN_LENGTH} and ${NAME_MAX_LENGTH} characters`,
+    };
+  }
+
+  if (typeof email !== "string") {
+    return { ok: false, error: "email must be a string" };
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  if (normalizedEmail.length > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(normalizedEmail)) {
+    return { ok: false, error: "Invalid email address" };
+  }
+
+  return { ok: true, value: { customerName: trimmedName, email: normalizedEmail } };
+}
+
+export interface JoinWaitlistInput {
+  email: string;
+  customerName: string;
+}
+
+export function validateJoinWaitlistPayload(body: unknown): ValidationResult<JoinWaitlistInput> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, error: "Request body must be a JSON object" };
+  }
+
+  const payload = body as Record<string, unknown>;
+
+  const unknownFields = Object.keys(payload).filter((key) => !WAITLIST_JOIN_FIELDS.has(key));
+  if (unknownFields.length > 0) {
+    return { ok: false, error: `Unknown fields: ${unknownFields.join(", ")}` };
+  }
+
+  const { email, customerName } = payload;
+  if (email === undefined || customerName === undefined) {
+    return { ok: false, error: "Missing required fields: email, customerName" };
+  }
+
+  return validateNameAndEmail(customerName, email);
 }
 
 export interface CreateReservationInput {
@@ -103,32 +160,16 @@ export function validateCreateReservationPayload(
     return { ok: false, error: "Duplicate seats in request" };
   }
 
-  if (typeof customerName !== "string") {
-    return { ok: false, error: "customerName must be a string" };
-  }
-  const trimmedName = customerName.trim();
-  if (trimmedName.length < NAME_MIN_LENGTH || trimmedName.length > NAME_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `customerName must be between ${NAME_MIN_LENGTH} and ${NAME_MAX_LENGTH} characters`,
-    };
-  }
-
-  if (typeof email !== "string") {
-    return { ok: false, error: "email must be a string" };
-  }
-  const normalizedEmail = email.trim().toLowerCase();
-  if (normalizedEmail.length > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(normalizedEmail)) {
-    return { ok: false, error: "Invalid email address" };
-  }
+  const nameAndEmail = validateNameAndEmail(customerName, email);
+  if (!nameAndEmail.ok) return nameAndEmail;
 
   return {
     ok: true,
     value: {
       eventId,
       seatIds: normalizedSeats,
-      customerName: trimmedName,
-      email: normalizedEmail,
+      customerName: nameAndEmail.value.customerName,
+      email: nameAndEmail.value.email,
     },
   };
 }

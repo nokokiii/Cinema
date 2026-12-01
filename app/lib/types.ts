@@ -62,6 +62,8 @@ export interface SeatLockDocument {
 export interface EventDetailResponse {
   event: EventDocument;
   takenSeats: string[];
+  // Etap IV: true once every seat is purchased or has a live reservation.
+  soldOut: boolean;
 }
 
 export interface CreateReservationRequest {
@@ -91,4 +93,34 @@ export interface ReservationStatusFields {
   code?: string;
   pointsUsed?: number;
   pointsEarned?: number;
+}
+
+// Etap IV: waitlist for sold-out events.
+export type WaitlistInternalStatus = "WAITING" | "OFFERED" | "DONE" | "MISSED" | "LEFT";
+export type WaitlistPublicStatus = "waiting" | "offered" | "done" | "missed" | "left";
+
+export interface WaitlistEntryDocument {
+  _id: string;
+  eventId: string;
+  email: string;
+  customerName: string;
+  status: WaitlistInternalStatus;
+  // Signup order within this event, assigned atomically; position is derived from it at
+  // read time (so it naturally decreases as people ahead leave or get served), not stored.
+  sequence: number;
+  reservationId?: string;
+  offerExpiresAt?: string | Date;
+  createdAt: string | Date;
+}
+
+export interface JoinWaitlistResponse {
+  waitlistId: string;
+  position: number;
+}
+
+export interface WaitlistStatusResponse {
+  status: WaitlistPublicStatus;
+  position: number;
+  reservationId?: string;
+  offerExpiresAt?: string;
 }

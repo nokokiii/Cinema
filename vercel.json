@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/advance-waitlists",
+      "schedule": "0 0 * * *"
+    }
+  ]
+}

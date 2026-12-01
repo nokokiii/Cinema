@@ -1,6 +1,7 @@
-// GET /api/events/:id - Returns event details and taken seats list
+// GET /api/events/:id - Returns event details, taken seats, and sold-out status
 import { NextResponse } from "next/server";
-import { getTakenSeats } from "@/app/lib/events-service";
+import { getTakenSeats, isEventSoldOut } from "@/app/lib/events-service";
+import { advanceWaitlistForEvent } from "@/app/lib/waitlist-service";
 import { getCachedEventById } from "@/app/lib/cached-events";
 import { enforceRateLimit } from "@/app/lib/rate-limit";
 import { isValidEventId } from "@/app/lib/validation";
@@ -24,11 +25,17 @@ export async function GET(
       return apiError(404, "Event not found");
     }
 
+    // Etap IV: lazy, read-triggered seat-freed detection (see waitlist-service.ts) — this is
+    // the page view a waiting customer (or anyone browsing) would naturally hit.
+    await advanceWaitlistForEvent(id);
+
     const takenSeats = await getTakenSeats(id);
+    const soldOut = isEventSoldOut(event, takenSeats);
 
     return NextResponse.json({
       event,
       takenSeats,
+      soldOut,
     });
   } catch (error) {
     return serviceErrorResponse(error, "Failed to fetch event");

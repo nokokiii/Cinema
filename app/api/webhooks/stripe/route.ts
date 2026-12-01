@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { purchaseReservation, awardPurchasePoints, getEventById } from "@/app/lib/events-service";
+import { markWaitlistEntryDoneByReservationId } from "@/app/lib/waitlist-service";
 import { getStripeConfig, stripe } from "@/app/lib/stripe";
 import { sendPurchaseConfirmationEmail } from "@/app/lib/email";
 
@@ -72,6 +73,8 @@ export async function POST(request: Request) {
               reservation: { ...result.reservation, pointsEarned },
               event,
             });
+            // Etap IV: no-op unless this reservation started life as a waitlist offer.
+            await markWaitlistEntryDoneByReservationId(result.reservation._id);
           }
         } catch (error) {
           if (isNonRetriableReservationError(error)) {
