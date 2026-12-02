@@ -130,10 +130,12 @@ export function generateTicketCode(seatId: string): string {
 }
 
 /**
- * Ensures initial events are present in MongoDB if database is connected. Upserts each event
- * individually (rather than only seeding an empty collection) so an event added to
- * INITIAL_EVENTS later - e.g. Etap IV's waitlist-test - still gets created in a database that
- * was already seeded under an earlier phase.
+ * Ensures the seeded events exist in MongoDB and match INITIAL_EVENTS, upserting each one
+ * individually rather than only seeding an empty collection. INITIAL_EVENTS is the sole source
+ * of truth for event content (there's no admin UI to edit an event), so this also backfills
+ * fields a database seeded under an earlier phase predates - e.g. priceMinor was added after
+ * the first three events were already seeded, and Etap IV's waitlist-test event didn't exist
+ * yet at all.
  */
 export async function ensureInitialEventsSeeded(): Promise<void> {
   const db = await getDb();
@@ -141,9 +143,7 @@ export async function ensureInitialEventsSeeded(): Promise<void> {
 
   const collection = db.collection<EventDocument>("events");
   await Promise.all(
-    INITIAL_EVENTS.map((event) =>
-      collection.updateOne({ _id: event._id }, { $setOnInsert: event }, { upsert: true })
-    )
+    INITIAL_EVENTS.map((event) => collection.updateOne({ _id: event._id }, { $set: event }, { upsert: true }))
   );
 }
 
