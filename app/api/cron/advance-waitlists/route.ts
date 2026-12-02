@@ -7,6 +7,7 @@
 import { NextResponse } from "next/server";
 import { getAllEvents } from "@/app/lib/events-service";
 import { advanceWaitlistForEvent } from "@/app/lib/waitlist-service";
+import { runPartnerSweep } from "@/app/lib/partner-service";
 
 export async function GET(request: Request) {
   const expectedSecret = process.env.CRON_SECRET;
@@ -22,5 +23,8 @@ export async function GET(request: Request) {
     await advanceWaitlistForEvent(event._id);
   }
 
-  return NextResponse.json({ ok: true, eventsChecked: events.length });
+  // Etap V: expire forgotten partner reservations and retry pending partner webhooks.
+  const partner = await runPartnerSweep();
+
+  return NextResponse.json({ ok: true, eventsChecked: events.length, partner });
 }

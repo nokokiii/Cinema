@@ -173,3 +173,50 @@ export function validateCreateReservationPayload(
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Etap V: partner API
+// ---------------------------------------------------------------------------
+
+const PARTNER_RESERVATION_FIELDS = new Set(["eventId", "seatId", "customerName", "email"]);
+
+export interface PartnerReservationPayload {
+  eventId: string;
+  seatId: string;
+  customerName: string;
+  email: string;
+}
+
+/** A partner reservation id is the reservation UUID (ticket codes are not accepted here). */
+export function isValidReservationId(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
+
+export function isValidSeatId(value: unknown): value is string {
+  return typeof value === "string" && SEAT_ID_PATTERN.test(value);
+}
+
+/** `{ eventId, seatId, customerName, email }`, exactly as the partner API contract defines it. */
+export function validatePartnerReservationPayload(body: unknown): ValidationResult<PartnerReservationPayload> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, error: "Request body must be a JSON object" };
+  }
+
+  const payload = body as Record<string, unknown>;
+  const unknownFields = Object.keys(payload).filter((key) => !PARTNER_RESERVATION_FIELDS.has(key));
+  if (unknownFields.length > 0) {
+    return { ok: false, error: `Unknown fields: ${unknownFields.join(", ")}` };
+  }
+
+  const { eventId, seatId, customerName, email } = payload;
+  if (eventId === undefined || seatId === undefined || customerName === undefined || email === undefined) {
+    return { ok: false, error: "Missing required fields: eventId, seatId, customerName, email" };
+  }
+  if (!isValidEventId(eventId)) return { ok: false, error: "Invalid eventId format" };
+  if (!isValidSeatId(seatId)) return { ok: false, error: "Invalid seatId format" };
+
+  const nameAndEmail = validateNameAndEmail(customerName, email);
+  if (!nameAndEmail.ok) return nameAndEmail;
+
+  return { ok: true, value: { eventId, seatId, ...nameAndEmail.value } };
+}

@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { getTakenSeats, isEventSoldOut } from "@/app/lib/events-service";
 import { advanceWaitlistForEvent } from "@/app/lib/waitlist-service";
+import { schedulePartnerSweep } from "@/app/lib/partner-service";
 import { getCachedEventById } from "@/app/lib/cached-events";
 import { enforceRateLimit } from "@/app/lib/rate-limit";
 import { isValidEventId } from "@/app/lib/validation";
@@ -28,6 +29,8 @@ export async function GET(
     // Etap IV: lazy, read-triggered seat-freed detection (see waitlist-service.ts) — this is
     // the page view a waiting customer (or anyone browsing) would naturally hit.
     await advanceWaitlistForEvent(id);
+    // Etap V: also finalize expired partner reservations (-> reservation.expired webhooks).
+    schedulePartnerSweep();
 
     const takenSeats = await getTakenSeats(id);
     const soldOut = isEventSoldOut(event, takenSeats);
