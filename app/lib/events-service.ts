@@ -5,9 +5,11 @@ import { getDb } from "./mongodb";
 import { MAX_SEATS_PER_RESERVATION } from "./seats";
 import { getStripeConfig } from "./stripe";
 import { getLoyaltyProvider, pointsEarnedForCardAmount } from "./loyalty";
+import { notifyPartnerOfTransition } from "./partner-webhooks";
 import {
   CreateReservationResponse,
   EventDocument,
+  ReservationChannel,
   ReservationDocument,
   SeatLockDocument,
 } from "./types";
@@ -76,6 +78,52 @@ export const INITIAL_EVENTS: EventDocument[] = [
     description: "Wydarzenie testowe z dokładnie dwoma miejscami, do testowania listy oczekujących.",
     durationMinutes: 90,
     genre: "Test",
+    priceMinor: 3200,
+  },
+  // Etap V: upcoming screenings, so partners and AI assistants ("find me a seat for Friday")
+  // have something in the future to search for. Times are UTC (18:00 UTC = 19:00 in Warsaw).
+  {
+    _id: "seans-2026-12-04-1900",
+    title: "Kosmiczna podróż",
+    startsAt: "2026-12-04T18:00:00.000Z",
+    hall: "Sala 1",
+    seats: generateCinemaSeats(),
+    description: "Epicka podróż przez czasoprzestrzeń w poszukiwaniu nowego domu dla ludzkości.",
+    durationMinutes: 169,
+    genre: "Sci-Fi / Przygodowy",
+    priceMinor: 3200,
+  },
+  {
+    _id: "seans-2026-12-04-2130",
+    title: "Diuna: Część Druga",
+    startsAt: "2026-12-04T20:30:00.000Z",
+    hall: "Sala 2",
+    seats: generateCinemaSeats(),
+    description: "Paul Atryda jednoczy siły z Chani i Fremenami, aby dokonać zemsty na spiskowcach.",
+    durationMinutes: 166,
+    genre: "Sci-Fi / Akcja",
+    priceMinor: 3200,
+  },
+  {
+    _id: "seans-2026-12-05-1700",
+    title: "Oppenheimer",
+    startsAt: "2026-12-05T16:00:00.000Z",
+    hall: "Sala 1",
+    seats: generateCinemaSeats(),
+    description: "Historia amerykańskiego fizyka J. Roberta Oppenheimera i prac nad bombą atomową.",
+    durationMinutes: 180,
+    genre: "Biograficzny / Dramat",
+    priceMinor: 3200,
+  },
+  {
+    _id: "seans-2026-12-11-2000",
+    title: "Kosmiczna podróż",
+    startsAt: "2026-12-11T19:00:00.000Z",
+    hall: "Sala 2",
+    seats: generateCinemaSeats(),
+    description: "Epicka podróż przez czasoprzestrzeń w poszukiwaniu nowego domu dla ludzkości.",
+    durationMinutes: 169,
+    genre: "Sci-Fi / Przygodowy",
     priceMinor: 3200,
   },
 ];
@@ -219,11 +267,16 @@ export async function createReservation({
   seatIds,
   customerName,
   email,
+  partnerId,
+  channel,
 }: {
   eventId: string;
   seatIds: string[];
   customerName: string;
   email: string;
+  // Etap V: set when a partner (REST API or MCP) reserves on behalf of its customer.
+  partnerId?: string;
+  channel?: ReservationChannel;
 }): Promise<CreateReservationResponse> {
   const event = await getEventById(eventId);
   if (!event) {
@@ -255,6 +308,7 @@ export async function createReservation({
     createdAt: now,
     expiresAt,
     amount,
+    ...(partnerId ? { partnerId, channel: channel ?? "api" } : {}),
   };
 
   if (db) {
@@ -278,6 +332,12 @@ function sameSeats(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((seat) => b.includes(seat));
 }
 
+// Etap V: the idempotent replay of an identical request must stay within one owner, otherwise
+// partner-b reserving the same seat for the same e-mail would get partner-a's reservation.
+function sameOwner(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? null) === (b ?? null);
+}
+
 function isHoldingSeats(reservation: ReservationDocument, now: Date): boolean {
   if (reservation.status === "PURCHASED") return true;
   return reservation.status === "RESERVED" && new Date(reservation.expiresAt) > now;
@@ -298,6 +358,7 @@ function createReservationInMemory(candidate: ReservationDocument): CreateReserv
     (r) =>
       r.status === "RESERVED" &&
       r.email === candidate.email &&
+      sameOwner(r.partnerId, candidate.partnerId) &&
       sameSeats(r.seatIds, candidate.seatIds)
   );
   if (duplicate) return toReservationResponse(duplicate);
@@ -348,6 +409,7 @@ async function createReservationInMongo(
               status: "RESERVED",
               expiresAt: new Date(candidate.expiresAt),
               amount: candidate.amount,
+              partnerId: candidate.partnerId,
             },
           },
           { upsert: true }
@@ -363,6 +425,7 @@ async function createReservationInMongo(
             holder.status === "RESERVED" &&
             holder.expiresAt > now &&
             holder.email === candidate.email &&
+            sameOwner(holder.partnerId, candidate.partnerId) &&
             sameSeats(holder.seatIds, candidate.seatIds)
           ) {
             return {
@@ -426,18 +489,37 @@ export interface PurchaseResult {
   firstTransition: boolean;
 }
 
+export interface PurchaseOptions {
+  // Etap V: "partner" for a partner-confirmed sale (no Stripe payment, settled monthly).
+  soldVia?: "partner" | "stripe";
+}
+
 /**
  * Purchases a reservation and confirms the ticket.
  * Idempotent: purchasing an already purchased reservation returns the same code.
  * Fails if reservation does not exist or has expired.
+ *
+ * Etap V: this is the single place a RESERVED -> PURCHASED transition happens, whichever
+ * path triggered it (Stripe webhook, partner confirm, legacy purchase endpoint), so it is
+ * also where the partner's ticket.purchased event is emitted - exactly once, on the call
+ * that actually performed the transition.
  */
-export async function purchaseReservation(idOrCode: string): Promise<PurchaseResult> {
+export async function purchaseReservation(
+  idOrCode: string,
+  options: PurchaseOptions = {}
+): Promise<PurchaseResult> {
   const db = await getDb();
   const now = new Date();
-  return db ? purchaseReservationInMongo(db, idOrCode, now) : purchaseReservationInMemory(idOrCode, now);
+  const result = db
+    ? await purchaseReservationInMongo(db, idOrCode, now, options)
+    : purchaseReservationInMemory(idOrCode, now, options);
+  if (result.firstTransition) {
+    await notifyPartnerOfTransition(result.reservation, "ticket.purchased");
+  }
+  return result;
 }
 
-function purchaseReservationInMemory(idOrCode: string, now: Date): PurchaseResult {
+function purchaseReservationInMemory(idOrCode: string, now: Date, options: PurchaseOptions): PurchaseResult {
   const reservation = getMemoryStore().reservations.find(
     (r) => r._id === idOrCode || r.code === idOrCode
   );
@@ -456,6 +538,7 @@ function purchaseReservationInMemory(idOrCode: string, now: Date): PurchaseResul
 
   reservation.status = "PURCHASED";
   reservation.purchasedAt = now;
+  if (options.soldVia) reservation.soldVia = options.soldVia;
   return { code: reservation.code, reservation, firstTransition: true };
 }
 
@@ -466,14 +549,15 @@ function purchaseReservationInMemory(idOrCode: string, now: Date): PurchaseResul
 async function purchaseReservationInMongo(
   db: Db,
   idOrCode: string,
-  now: Date
+  now: Date,
+  options: PurchaseOptions
 ): Promise<PurchaseResult> {
   const reservations = db.collection<ReservationDocument>("reservations");
   const match = { $or: [{ _id: idOrCode }, { code: idOrCode }] };
 
   const purchased = await reservations.findOneAndUpdate(
     { ...match, status: "RESERVED", expiresAt: { $gt: now } },
-    { $set: { status: "PURCHASED", purchasedAt: now } },
+    { $set: { status: "PURCHASED", purchasedAt: now, ...(options.soldVia ? { soldVia: options.soldVia } : {}) } },
     { returnDocument: "after" }
   );
 
@@ -566,6 +650,10 @@ async function finalizeExpiredReservation(db: Db | null, reservation: Reservatio
     reservation.pointsRefunded = true;
   }
 
+  // Etap V: only the call that won the transition gets here, so the partner gets exactly one
+  // reservation.expired per reservation.
+  await notifyPartnerOfTransition({ ...reservation, status: "EXPIRED" }, "reservation.expired");
+
   if (pointsToRefund > 0) {
     await getLoyaltyProvider()
       .adjustBalance(reservation.email, pointsToRefund)
@@ -608,6 +696,35 @@ export async function finalizeExpiredReservationsForEvent(eventId: string): Prom
   }
 
   return freed;
+}
+
+/**
+ * Etap V: finalizes every partner reservation that's past its expiresAt (across all events)
+ * so the partner gets reservation.expired even if nobody reads that reservation again.
+ * Expiry is read-triggered in this codebase (see finalizeExpiredReservationsForEvent), so
+ * this sweep runs on partner/MCP traffic, event detail reads and the daily cron.
+ */
+export async function finalizeExpiredPartnerReservations(limit = 100): Promise<number> {
+  const db = await getDb();
+  const now = new Date();
+
+  const candidates = db
+    ? await db
+        .collection<ReservationDocument>("reservations")
+        .find({ partnerId: { $exists: true }, status: "RESERVED", expiresAt: { $lte: now } })
+        .limit(limit)
+        .toArray()
+    : getMemoryStore()
+        .reservations.filter(
+          (r) => r.partnerId && r.status === "RESERVED" && new Date(r.expiresAt) <= now
+        )
+        .slice(0, limit);
+
+  let finalized = 0;
+  for (const reservation of candidates) {
+    if (await finalizeExpiredReservation(db, reservation)) finalized++;
+  }
+  return finalized;
 }
 
 /** Pure helper: an event is sold out once every seat is purchased or validly reserved. */

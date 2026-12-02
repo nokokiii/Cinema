@@ -2,6 +2,10 @@
 
 export type ReservationStatus = "RESERVED" | "PURCHASED" | "EXPIRED";
 
+// Etap V: who created a reservation. "web" is the public site/API (Etap I-IV); "api" is the
+// partner REST API; "mcp" is an AI assistant on the MCP server (never confirmable unpaid).
+export type ReservationChannel = "web" | "api" | "mcp";
+
 export interface EventDocument {
   _id: string;
   title: string;
@@ -37,6 +41,12 @@ export interface ReservationDocument {
   pointsEarned?: number;
   // Guards a one-time loyalty-points refund if a reservation with pointsUsed expires unpaid.
   pointsRefunded?: boolean;
+  // Etap V: set for reservations made with a partner key (REST API or MCP). Absent = public.
+  partnerId?: string;
+  channel?: ReservationChannel;
+  // Etap V: "partner" = sold through POST /api/partner/v1/reservations/:id/confirm, settled
+  // monthly with the partner instead of paid through Stripe.
+  soldVia?: "partner" | "stripe";
 }
 
 // One row per customer email in the fallback (non-Voucherify) loyalty store.
@@ -57,6 +67,9 @@ export interface SeatLockDocument {
   status: Exclude<ReservationStatus, "EXPIRED">;
   expiresAt: Date;
   amount: number;
+  // Etap V: owner of the lock, so the idempotent "same email + same seats" replay never hands
+  // one partner's reservation to another partner (or to the public site).
+  partnerId?: string;
 }
 
 export interface EventDetailResponse {
