@@ -108,3 +108,43 @@ RESEND_API_KEY=""
 - `GET /api/loyalty?email=...` → `{ email, points }`.
 - `POST /api/reservations/:id/checkout` accepts an optional `{ points }` body.
 
+
+## 6) Etap V: partners (API, webhooks, MCP)
+
+Partner documentation is served at `/docs`.
+
+- Partner REST API: `/api/partner/v1` (events, reservations, confirm, webhooks).
+- MCP server (Streamable HTTP): `/api/mcp` with the tools `search_events`, `get_seats`, `reserve_seat`, `get_reservation`.
+- Auth for both: `Authorization: Bearer <key>`; limit 60 requests per minute per key, shared by API and MCP.
+
+### Keys
+
+Set `PARTNER_API_KEYS` (in `.env.local` and in Vercel) to the two test partners:
+
+```env
+PARTNER_API_KEYS="partner-a=<key-a>,partner-b=<key-b>"
+```
+
+Generate a key with `node -e "console.log('pk_'+require('crypto').randomBytes(24).toString('hex'))"`.
+Without `PARTNER_API_KEYS`, local dev uses `pk_test_partner_a_local` and `pk_test_partner_b_local`;
+production has no default keys.
+
+### Quick check
+
+```bash
+curl http://localhost:3000/api/partner/v1/events -H "Authorization: Bearer pk_test_partner_a_local"
+
+npx @modelcontextprotocol/inspector   # Streamable HTTP, http://localhost:3000/api/mcp, header Authorization: Bearer <key>
+```
+
+Webhooks can be tested with a https://webhook.site URL registered via `POST /api/partner/v1/webhooks`.
+
+### Internal contract (how the cards connect)
+
+- `app/lib/partner-service.ts` is the one reservation logic used by both the REST routes (Card A) and the MCP tools (Card C).
+- `events-service` emits partner events from the single place each transition happens:
+  `purchaseReservation` (first RESERVED -> PURCHASED, any path: partner confirm, Stripe webhook) -> `ticket.purchased`,
+  `finalizeExpiredReservation` (winning call) -> `reservation.expired`. Events go to the `partnerEventDeliveries` outbox
+  and are sent after the response, with retries.
+- Expiry is read-triggered (as in Etap IV): partner/MCP traffic and `GET /api/events/:id` run a throttled sweep, and the
+  daily cron (`/api/cron/advance-waitlists`) runs it too and retries pending webhook deliveries.
