@@ -12,14 +12,19 @@ export default function SiteHeader({ backHref, backLabel }: SiteHeaderProps) {
         <Link href="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
           Kino<span className="text-accent">Gwiazda</span>
         </Link>
-        {backHref && (
-          <Link
-            href={backHref}
-            className="text-sm text-muted hover:text-foreground transition-colors"
-          >
-            {backLabel ?? "Wróć"}
+        <nav className="flex items-center gap-5">
+          {backHref && (
+            <Link
+              href={backHref}
+              className="text-sm text-muted hover:text-foreground transition-colors"
+            >
+              {backLabel ?? "Wróć"}
+            </Link>
+          )}
+          <Link href="/docs" className="text-sm text-muted hover:text-foreground transition-colors">
+            Dla partnerów
           </Link>
-        )}
+        </nav>
       </div>
     </header>
   );
