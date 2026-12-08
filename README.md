@@ -108,3 +108,30 @@ RESEND_API_KEY=""
 - `GET /api/loyalty?email=...` → `{ email, points }`.
 - `POST /api/reservations/:id/checkout` accepts an optional `{ points }` body.
 
+
+## 8) Partner API, webhooks and MCP (Etap V)
+
+Public documentation for partners lives at **`/docs`** (API, error codes, Idempotency-Key, events,
+signature verification in Node.js, MCP setup). This section is the internal side.
+
+- REST API under `/api/partner/v1` (`events`, `events/:id`, `reservations`, `reservations/:id`,
+  `reservations/:id/confirm`, `webhooks`, `webhooks/:id`), MCP server at `/api/mcp`
+  (`search_events`, `get_seats`, `reserve_seat`, `get_reservation`). Code: `app/lib/partner/*`.
+- **Keys**: `PARTNER_API_KEYS="partner-a=pk_...,partner-b=pk_..."`. Generate a key with
+  `node -e "console.log('pk_' + require('crypto').randomBytes(24).toString('hex'))"`.
+  Keys live only in `.env` / Vercel env vars, never in the repo. Outside production, when the
+  variable is empty, two local keys work: `pk_local_partner_a_dev_only`, `pk_local_partner_b_dev_only`.
+- **Rate limit**: 60 req/min per key (sliding window), shared by API and MCP, stored in MongoDB
+  (`partnerRateLimits`) so all serverless instances share it.
+- **Idempotency**: `partnerIdempotencyKeys` (24 h TTL index).
+- **Events**: emitted from the single RESERVED→PURCHASED and RESERVED→EXPIRED transitions in
+  `events-service.ts`, queued in `partnerEventDeliveries` (one row per event × webhook), sent after
+  the response with retries (10 s, 30 s, 2 min, 10 min, 1 h; 6 attempts). Expiry of partner
+  reservations is detected by a throttled sweep on every partner request, a watcher for short
+  holds (≤ 4 min, e.g. `RESERVATION_TIMEOUT_MINUTES=2`), and the daily cron.
+- Optional: `PARTNER_DISPATCH_BUDGET_MS` (default 45000) - how long a background dispatch waits
+  around to perform quick retries itself.
+
+Local webhook testing: outside production `http://localhost:...` URLs are accepted, so any small
+HTTP server can act as the receiver; in production only public `https` URLs are allowed
+(e.g. webhook.site).
