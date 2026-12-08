@@ -39,6 +39,11 @@ export function isValidReservationIdOrCode(value: unknown): value is string {
   return typeof value === "string" && (UUID_PATTERN.test(value) || TICKET_CODE_PATTERN.test(value));
 }
 
+/** A plain UUID (waitlist entry ids; Etap V partner reservation ids, which never accept a ticket code). */
+export function isValidUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
+
 /** A waitlist entry id is a plain UUID (no ticket-code alias, unlike a reservation). */
 export function isValidWaitlistId(value: unknown): value is string {
   return typeof value === "string" && UUID_PATTERN.test(value);
@@ -170,6 +175,45 @@ export function validateCreateReservationPayload(
       seatIds: normalizedSeats,
       customerName: nameAndEmail.value.customerName,
       email: nameAndEmail.value.email,
+    },
+  };
+}
+
+const PARTNER_RESERVATION_FIELDS = new Set(["eventId", "seatId", "customerName", "email"]);
+
+export interface PartnerReservationInput {
+  eventId: string;
+  seatId: string;
+  customerName: string;
+  email: string;
+}
+
+/**
+ * Etap V partner contract: exactly one seat per reservation, body `{ eventId, seatId,
+ * customerName, email }` - no seatIds, no extra fields.
+ */
+export function validatePartnerReservationPayload(body: unknown): ValidationResult<PartnerReservationInput> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, error: "Request body must be a JSON object" };
+  }
+  const payload = body as Record<string, unknown>;
+  const unknownFields = Object.keys(payload).filter((key) => !PARTNER_RESERVATION_FIELDS.has(key));
+  if (unknownFields.length > 0) {
+    return { ok: false, error: `Unknown fields: ${unknownFields.join(", ")}` };
+  }
+  if (payload.seatId === undefined) {
+    return { ok: false, error: "Missing required fields: eventId, seatId, customerName, email" };
+  }
+
+  const result = validateCreateReservationPayload(payload);
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    value: {
+      eventId: result.value.eventId,
+      seatId: result.value.seatIds[0],
+      customerName: result.value.customerName,
+      email: result.value.email,
     },
   };
 }

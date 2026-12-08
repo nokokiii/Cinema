@@ -7,6 +7,10 @@
 import { NextResponse } from "next/server";
 import { getAllEvents } from "@/app/lib/events-service";
 import { advanceWaitlistForEvent } from "@/app/lib/waitlist-service";
+import { runPartnerMaintenance } from "@/app/lib/partner/maintenance";
+
+// Etap V: the same daily run also backstops partner expiry events and webhook retries.
+export const maxDuration = 120;
 
 export async function GET(request: Request) {
   const expectedSecret = process.env.CRON_SECRET;
@@ -22,5 +26,7 @@ export async function GET(request: Request) {
     await advanceWaitlistForEvent(event._id);
   }
 
-  return NextResponse.json({ ok: true, eventsChecked: events.length });
+  const partner = await runPartnerMaintenance({ budgetMs: 60_000 });
+
+  return NextResponse.json({ ok: true, eventsChecked: events.length, partner });
 }

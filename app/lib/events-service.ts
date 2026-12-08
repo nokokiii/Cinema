@@ -5,9 +5,11 @@ import { getDb } from "./mongodb";
 import { MAX_SEATS_PER_RESERVATION } from "./seats";
 import { getStripeConfig } from "./stripe";
 import { getLoyaltyProvider, pointsEarnedForCardAmount } from "./loyalty";
+import { emitPartnerEvent } from "./partner/events";
 import {
   CreateReservationResponse,
   EventDocument,
+  ReservationChannel,
   ReservationDocument,
   SeatLockDocument,
 } from "./types";
@@ -219,11 +221,16 @@ export async function createReservation({
   seatIds,
   customerName,
   email,
+  partnerId,
+  channel,
 }: {
   eventId: string;
   seatIds: string[];
   customerName: string;
   email: string;
+  // Etap V: set for reservations made with a partner API key (REST API or MCP).
+  partnerId?: string;
+  channel?: ReservationChannel;
 }): Promise<CreateReservationResponse> {
   const event = await getEventById(eventId);
   if (!event) {
@@ -255,6 +262,7 @@ export async function createReservation({
     createdAt: now,
     expiresAt,
     amount,
+    ...(partnerId ? { partnerId, channel: channel ?? "api" } : {}),
   };
 
   if (db) {
@@ -285,7 +293,8 @@ function isHoldingSeats(reservation: ReservationDocument, now: Date): boolean {
 
 /**
  * Check-and-insert runs without awaiting, so concurrent requests cannot interleave.
- * An identical request (same email and seats) returns the existing reservation.
+ * An identical request (same email and seats, from the same partner or both from the public
+ * site) returns the existing reservation.
  */
 function createReservationInMemory(candidate: ReservationDocument): CreateReservationResponse {
   const store = getMemoryStore();
@@ -298,6 +307,7 @@ function createReservationInMemory(candidate: ReservationDocument): CreateReserv
     (r) =>
       r.status === "RESERVED" &&
       r.email === candidate.email &&
+      r.partnerId === candidate.partnerId &&
       sameSeats(r.seatIds, candidate.seatIds)
   );
   if (duplicate) return toReservationResponse(duplicate);
@@ -348,7 +358,9 @@ async function createReservationInMongo(
               status: "RESERVED",
               expiresAt: new Date(candidate.expiresAt),
               amount: candidate.amount,
+              ...(candidate.partnerId ? { partnerId: candidate.partnerId } : {}),
             },
+            ...(candidate.partnerId ? {} : { $unset: { partnerId: "" } }),
           },
           { upsert: true }
         );
@@ -363,6 +375,7 @@ async function createReservationInMongo(
             holder.status === "RESERVED" &&
             holder.expiresAt > now &&
             holder.email === candidate.email &&
+            holder.partnerId === candidate.partnerId &&
             sameSeats(holder.seatIds, candidate.seatIds)
           ) {
             return {
@@ -407,6 +420,7 @@ function ensureIndexes(db: Db): Promise<void> {
     global._cinemaIndexesPromise = Promise.all([
       reservations.createIndex({ eventId: 1, status: 1, expiresAt: 1 }),
       reservations.createIndex({ code: 1 }),
+      reservations.createIndex({ partnerId: 1, status: 1, expiresAt: 1 }, { sparse: true }),
     ])
       .then(() => undefined)
       .catch((error) => {
@@ -426,18 +440,33 @@ export interface PurchaseResult {
   firstTransition: boolean;
 }
 
+export interface PurchaseOptions {
+  // Etap V: "partner" when the partner confirms the sale itself (no Stripe, monthly settlement).
+  soldVia?: "partner";
+}
+
 /**
  * Purchases a reservation and confirms the ticket.
  * Idempotent: purchasing an already purchased reservation returns the same code.
  * Fails if reservation does not exist or has expired.
+ *
+ * Etap V: the call that performs the transition emits `ticket.purchased` to the owning
+ * partner's webhooks (no-op for non-partner reservations), whoever triggered the purchase -
+ * the partner's confirm call or Stripe's webhook for a seat reserved through MCP.
  */
-export async function purchaseReservation(idOrCode: string): Promise<PurchaseResult> {
+export async function purchaseReservation(idOrCode: string, options: PurchaseOptions = {}): Promise<PurchaseResult> {
   const db = await getDb();
   const now = new Date();
-  return db ? purchaseReservationInMongo(db, idOrCode, now) : purchaseReservationInMemory(idOrCode, now);
+  const result = db
+    ? await purchaseReservationInMongo(db, idOrCode, now, options)
+    : await purchaseReservationInMemory(idOrCode, now, options);
+  if (result.firstTransition) {
+    await emitPartnerEvent("ticket.purchased", result.reservation);
+  }
+  return result;
 }
 
-function purchaseReservationInMemory(idOrCode: string, now: Date): PurchaseResult {
+async function purchaseReservationInMemory(idOrCode: string, now: Date, options: PurchaseOptions): Promise<PurchaseResult> {
   const reservation = getMemoryStore().reservations.find(
     (r) => r._id === idOrCode || r.code === idOrCode
   );
@@ -450,12 +479,14 @@ function purchaseReservationInMemory(idOrCode: string, now: Date): PurchaseResul
   }
 
   if (reservation.status === "EXPIRED" || new Date(reservation.expiresAt) <= now) {
-    reservation.status = "EXPIRED";
+    // Through the shared finalizer, so points are refunded and partners notified exactly once.
+    await finalizeExpiredReservation(null, reservation);
     throw new Error("RESERVATION_EXPIRED");
   }
 
   reservation.status = "PURCHASED";
   reservation.purchasedAt = now;
+  if (options.soldVia) reservation.soldVia = options.soldVia;
   return { code: reservation.code, reservation, firstTransition: true };
 }
 
@@ -466,14 +497,15 @@ function purchaseReservationInMemory(idOrCode: string, now: Date): PurchaseResul
 async function purchaseReservationInMongo(
   db: Db,
   idOrCode: string,
-  now: Date
+  now: Date,
+  options: PurchaseOptions
 ): Promise<PurchaseResult> {
   const reservations = db.collection<ReservationDocument>("reservations");
   const match = { $or: [{ _id: idOrCode }, { code: idOrCode }] };
 
   const purchased = await reservations.findOneAndUpdate(
     { ...match, status: "RESERVED", expiresAt: { $gt: now } },
-    { $set: { status: "PURCHASED", purchasedAt: now } },
+    { $set: { status: "PURCHASED", purchasedAt: now, ...(options.soldVia ? { soldVia: options.soldVia } : {}) } },
     { returnDocument: "after" }
   );
 
@@ -493,10 +525,10 @@ async function purchaseReservationInMongo(
     return { code: existing.code, reservation: existing, firstTransition: false };
   }
 
-  await reservations.updateOne(
-    { _id: existing._id, status: "RESERVED", expiresAt: { $lte: now } },
-    { $set: { status: "EXPIRED" } }
-  );
+  if (existing.status === "RESERVED" && new Date(existing.expiresAt) <= now) {
+    // Through the shared finalizer, so points are refunded and partners notified exactly once.
+    await finalizeExpiredReservation(db, existing);
+  }
   throw new Error("RESERVATION_EXPIRED");
 }
 
@@ -571,7 +603,34 @@ async function finalizeExpiredReservation(db: Db | null, reservation: Reservatio
       .adjustBalance(reservation.email, pointsToRefund)
       .catch((error) => console.warn("[loyalty] Failed to refund points for expired reservation:", error));
   }
+  // Etap V: no-op unless the reservation was made with a partner key.
+  await emitPartnerEvent("reservation.expired", { ...reservation, status: "EXPIRED" });
   return true;
+}
+
+/**
+ * Etap V: finalizes every partner reservation that's past its expiresAt (so the partner's
+ * reservation.expired webhook goes out even if nobody looks at that event), returning the
+ * ids of events that got a seat back. Called from the throttled partner maintenance sweep.
+ */
+export async function finalizeExpiredPartnerReservations(limit = 100): Promise<string[]> {
+  const db = await getDb();
+  const now = new Date();
+  const candidates = db
+    ? await db
+        .collection<ReservationDocument>("reservations")
+        .find({ partnerId: { $exists: true }, status: "RESERVED", expiresAt: { $lte: now } })
+        .limit(limit)
+        .toArray()
+    : getMemoryStore()
+        .reservations.filter((r) => r.partnerId && r.status === "RESERVED" && new Date(r.expiresAt) <= now)
+        .slice(0, limit);
+
+  const affected = new Set<string>();
+  for (const reservation of candidates) {
+    if (await finalizeExpiredReservation(db, reservation)) affected.add(reservation.eventId);
+  }
+  return [...affected];
 }
 
 export interface FreedSeat {

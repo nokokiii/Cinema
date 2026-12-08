@@ -12,7 +12,7 @@ export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY);
 }
 
-function getAppBaseUrl(): string {
+export function getAppBaseUrl(): string {
   return process.env.APP_BASE_URL ?? "http://localhost:3000";
 }
 
@@ -82,9 +82,14 @@ function buildConfirmationEmail({ reservation, event }: PurchaseConfirmationInpu
     `Kod biletu: ${reservation.code}`,
     "",
     "Podsumowanie płatności:",
-    `- Zapłacono kartą: ${formatPln(paidByCard)}`,
-    ...(reservation.pointsUsed ? [`- Zapłacono punktami: ${reservation.pointsUsed} pkt`] : []),
-    ...(reservation.pointsEarned ? [`- Zebrane punkty: ${reservation.pointsEarned} pkt`] : []),
+    // Etap V: a partner-confirmed sale is settled between the partner and the cinema monthly.
+    ...(reservation.soldVia === "partner"
+      ? [`- Sprzedaż przez partnera: ${formatPln(reservation.amount)} (płatność u partnera)`]
+      : [
+          `- Zapłacono kartą: ${formatPln(paidByCard)}`,
+          ...(reservation.pointsUsed ? [`- Zapłacono punktami: ${reservation.pointsUsed} pkt`] : []),
+          ...(reservation.pointsEarned ? [`- Zebrane punkty: ${reservation.pointsEarned} pkt`] : []),
+        ]),
   ];
 
   return { subject, ...fromLines(lines) };

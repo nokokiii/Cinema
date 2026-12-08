@@ -37,7 +37,15 @@ export interface ReservationDocument {
   pointsEarned?: number;
   // Guards a one-time loyalty-points refund if a reservation with pointsUsed expires unpaid.
   pointsRefunded?: boolean;
+  // Etap V: set when the reservation was made with a partner API key. `channel` says whether
+  // it came through the REST API or the MCP server; `soldVia: "partner"` marks a sale the
+  // partner confirmed itself (settled monthly, no Stripe payment and no loyalty points).
+  partnerId?: string;
+  channel?: ReservationChannel;
+  soldVia?: "partner";
 }
+
+export type ReservationChannel = "api" | "mcp";
 
 // One row per customer email in the fallback (non-Voucherify) loyalty store.
 export interface LoyaltyAccountDocument {
@@ -57,6 +65,8 @@ export interface SeatLockDocument {
   status: Exclude<ReservationStatus, "EXPIRED">;
   expiresAt: Date;
   amount: number;
+  // Etap V: the duplicate-request shortcut only applies within the same partner (or public site).
+  partnerId?: string;
 }
 
 export interface EventDetailResponse {
