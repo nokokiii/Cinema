@@ -3,13 +3,13 @@
 // key has one 60 req/min budget across both.
 import { createHash, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
-import { consumeRateLimit, RateLimitRule } from "./rate-limit";
+import { consumePartnerRateLimit, PARTNER_RATE_LIMIT, partnerRateLimitHeaders } from "./partner-rate-limit";
+
+export { PARTNER_RATE_LIMIT };
 
 export interface Partner {
   id: string;
 }
-
-export const PARTNER_RATE_LIMIT: RateLimitRule = { limit: 60, windowMs: 60_000 };
 
 // Only used outside production when PARTNER_API_KEYS is unset, so local dev and the
 // integration tests work out of the box. Production must configure real keys.
@@ -85,11 +85,12 @@ export function partnerError(
 
 /**
  * Authenticates the request and charges one request against the partner's rate limit.
- * Unauthenticated requests are rejected before touching any partner's quota.
+ * Unauthenticated requests are rejected before touching any partner's quota. The limit is
+ * kept in MongoDB, so all serverless instances share one 60 req/min budget per key.
  */
-export function authenticatePartner(
+export async function authenticatePartner(
   request: Request
-): { ok: true; partner: Partner } | { ok: false; response: NextResponse } {
+): Promise<{ ok: true; partner: Partner } | { ok: false; response: NextResponse }> {
   const token = extractBearerToken(request);
   if (!token) {
     return {
@@ -111,18 +112,16 @@ export function authenticatePartner(
   }
 
   if (process.env.PARTNER_RATE_LIMIT_DISABLED !== "true") {
-    const result = consumeRateLimit(`partner:${partner.id}`, PARTNER_RATE_LIMIT);
-    const resetSeconds = String(Math.ceil(result.resetAt / 1000));
+    const result = await consumePartnerRateLimit(partner.id);
     if (!result.allowed) {
-      const retryAfter = Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1000));
       return {
         ok: false,
-        response: partnerError(429, "rate_limited", "Rate limit of 60 requests per minute exceeded", {
-          "Retry-After": String(retryAfter),
-          "X-RateLimit-Limit": String(PARTNER_RATE_LIMIT.limit),
-          "X-RateLimit-Remaining": "0",
-          "X-RateLimit-Reset": resetSeconds,
-        }),
+        response: partnerError(
+          429,
+          "rate_limited",
+          "Rate limit of 60 requests per minute exceeded",
+          partnerRateLimitHeaders(result)
+        ),
       };
     }
   }

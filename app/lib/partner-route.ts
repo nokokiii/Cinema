@@ -15,7 +15,7 @@ export async function withPartner(
   context: string,
   handler: (partner: Partner) => Promise<NextResponse>
 ): Promise<NextResponse> {
-  const auth = authenticatePartner(request);
+  const auth = await authenticatePartner(request);
   if (!auth.ok) return auth.response;
 
   schedulePartnerSweep();

@@ -6,6 +6,7 @@
 import { createHmac } from "crypto";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { findPartnerByKey } from "@/app/lib/partner-auth";
+import { consumePartnerRateLimitInMemory, partnerRateLimitHeaders } from "@/app/lib/partner-rate-limit";
 import {
   beginIdempotentRequest,
   completeIdempotentRequest,
@@ -154,6 +155,31 @@ describe("webhook URL and signature", () => {
         Object.assign(process.env, { NODE_ENV: previous });
       }
     }
+  });
+});
+
+describe("partner rate limit (60 per minute, sliding window)", () => {
+  it("allows exactly 60 requests in any 60 s and frees slots as old requests leave the window", () => {
+    const id = `rl-${Date.now()}`;
+    const t0 = 1_000_000;
+    for (let i = 0; i < 60; i++) {
+      expect(consumePartnerRateLimitInMemory(id, t0 + i * 100).allowed).toBe(true);
+    }
+    const denied = consumePartnerRateLimitInMemory(id, t0 + 6_500);
+    expect(denied.allowed).toBe(false);
+    expect(denied.remaining).toBe(0);
+    expect(partnerRateLimitHeaders(denied, t0 + 6_500)["Retry-After"]).toBe("54");
+
+    // No burst across a window boundary: still denied just before the first hit is 60 s old.
+    expect(consumePartnerRateLimitInMemory(id, t0 + 59_999).allowed).toBe(false);
+    expect(consumePartnerRateLimitInMemory(id, t0 + 60_001).allowed).toBe(true);
+  });
+
+  it("keeps separate budgets per partner", () => {
+    const a = `rl-a-${Date.now()}`;
+    for (let i = 0; i < 60; i++) consumePartnerRateLimitInMemory(a, 0);
+    expect(consumePartnerRateLimitInMemory(a, 1).allowed).toBe(false);
+    expect(consumePartnerRateLimitInMemory(`rl-b-${Date.now()}`, 1).allowed).toBe(true);
   });
 });
 

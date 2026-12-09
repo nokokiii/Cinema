@@ -184,7 +184,7 @@ const authedHandler = withMcpAuth(mcpHandler, (_req, token) =>
 );
 
 async function handler(request: Request): Promise<Response> {
-  const auth = authenticatePartner(request);
+  const auth = await authenticatePartner(request);
   if (!auth.ok) return auth.response;
   schedulePartnerSweep();
 
