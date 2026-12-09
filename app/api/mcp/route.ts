@@ -48,8 +48,9 @@ async function run(context: string, fn: () => Promise<ToolResult>): Promise<Tool
   }
 }
 
+// The MCP SDK hands tools the original HTTP request as ctx.http.req.
 interface ToolContext {
-  http?: { authInfo?: { clientId: string }; request?: Request };
+  http?: { authInfo?: { clientId: string }; req?: Request };
 }
 
 function partnerFrom(ctx: ToolContext): Partner {
@@ -59,8 +60,13 @@ function partnerFrom(ctx: ToolContext): Partner {
   return { id: partnerId };
 }
 
+/**
+ * Where the user pays: the configured public domain (APP_BASE_URL, set in production), else the
+ * host this request came in on (previews, local dev).
+ */
 function publicOrigin(request: Request | undefined): string {
-  const configured = process.env.APP_BASE_URL;
+  const configured = process.env.APP_BASE_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
   if (request) {
     const forwardedHost = request.headers.get("x-forwarded-host");
     if (forwardedHost) {
@@ -69,7 +75,7 @@ function publicOrigin(request: Request | undefined): string {
     }
     return new URL(request.url).origin;
   }
-  return configured ?? "http://localhost:3000";
+  return "http://localhost:3000";
 }
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
@@ -139,7 +145,7 @@ const mcpHandler = createMcpHandler(
             { ...args, email: args.email.trim().toLowerCase(), customerName: args.customerName.trim() },
             "mcp"
           );
-          const origin = publicOrigin((ctx as ToolContext).http?.request);
+          const origin = publicOrigin((ctx as ToolContext).http?.req);
           const paymentUrl = `${origin}/reservations/${encodeURIComponent(reservationId)}`;
           return ok(
             { reservationId, expiresAt, paymentUrl },
