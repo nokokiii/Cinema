@@ -225,16 +225,54 @@ async function markMissedByReservationId(db: Db | null, reservationId: string): 
   if (entry) entry.status = "MISSED";
 }
 
+/**
+ * Called once a reservation is actually paid. Also accepts MISSED: an offer can be marked
+ * missed on its offerExpiresAt while the customer's payment, completed just in time, is
+ * still on its way through the Stripe webhook - a paid seat always wins.
+ */
 export async function markWaitlistEntryDoneByReservationId(reservationId: string): Promise<void> {
   const db = await getDb();
   if (db) {
     await db
       .collection<WaitlistEntryDocument>("waitlistEntries")
-      .updateOne({ reservationId, status: "OFFERED" }, { $set: { status: "DONE" } });
+      .updateOne({ reservationId, status: { $in: ["OFFERED", "MISSED"] } }, { $set: { status: "DONE" } });
     return;
   }
-  const entry = getMemoryWaitlist().find((e) => e.reservationId === reservationId && e.status === "OFFERED");
+  const entry = getMemoryWaitlist().find(
+    (e) => e.reservationId === reservationId && (e.status === "OFFERED" || e.status === "MISSED")
+  );
   if (entry) entry.status = "DONE";
+}
+
+/**
+ * Marks offers whose deadline passed as MISSED even when their reservation was finalized by
+ * some other reader (e.g. the reservation status page or the Etap V partner expiry sweep),
+ * which advanceWaitlistForEvent's own finalize call would then never report as freed.
+ */
+async function markLapsedOffersMissed(db: Db | null, eventId: string, now: Date): Promise<void> {
+  if (db) {
+    await db
+      .collection<WaitlistEntryDocument>("waitlistEntries")
+      .updateMany({ eventId, status: "OFFERED", offerExpiresAt: { $lte: now } }, { $set: { status: "MISSED" } });
+    return;
+  }
+  for (const entry of getMemoryWaitlist()) {
+    if (
+      entry.eventId === eventId &&
+      entry.status === "OFFERED" &&
+      entry.offerExpiresAt &&
+      new Date(entry.offerExpiresAt) <= now
+    ) {
+      entry.status = "MISSED";
+    }
+  }
+}
+
+async function hasWaitingEntries(db: Db | null, eventId: string): Promise<boolean> {
+  if (db) {
+    return (await db.collection<WaitlistEntryDocument>("waitlistEntries").countDocuments({ eventId, status: "WAITING" }, { limit: 1 })) > 0;
+  }
+  return getMemoryWaitlist().some((e) => e.eventId === eventId && e.status === "WAITING");
 }
 
 /**
@@ -265,30 +303,57 @@ export async function handleBouncedOfferEmail(email: string): Promise<void> {
 /**
  * The one hook Etap IV adds to "a seat just became available": finalizes any newly-expired
  * reservations for the event, marks any waitlist offer that expired unpaid as MISSED, and
- * offers each freed seat to the next WAITING entry. Called from routes a waiting customer
- * (or anyone browsing the event) would naturally hit — see the module comment.
+ * offers every currently free seat to the next WAITING entries in order. Called from routes
+ * a waiting customer (or anyone browsing the event) would naturally hit — see the module
+ * comment.
+ *
+ * Etap V: it offers any genuinely free seat, not only the ones its own finalize call freed.
+ * Partner reservations are also finalized by the partner expiry sweep, and a seat freed
+ * there must still reach the queue instead of sitting free while people wait.
  */
 export async function advanceWaitlistForEvent(eventId: string): Promise<void> {
   const freed = await finalizeExpiredReservationsForEvent(eventId);
-  if (freed.length === 0) return;
 
   const db = await getDb();
   for (const { reservationId } of freed) {
     await markMissedByReservationId(db, reservationId);
   }
+  await markLapsedOffersMissed(db, eventId, new Date());
+
+  if (!(await hasWaitingEntries(db, eventId))) return; // nobody waiting; free seats just stay free
 
   const event = await getEventById(eventId);
   if (!event) return;
 
-  for (const { seatId } of freed) {
-    await offerSeatToNextWaiting(db, event, seatId);
+  const taken = new Set(await getTakenSeats(eventId));
+  const freeSeats = event.seats.filter((seat) => !taken.has(seat));
+
+  let next = 0;
+  while (next < freeSeats.length) {
+    const entry = await claimNextWaitingEntry(db, event._id);
+    if (!entry) return;
+
+    let offered = false;
+    while (!offered && next < freeSeats.length) {
+      offered = await offerSeatToEntry(db, event, entry, freeSeats[next]);
+      next++;
+    }
+    if (!offered) {
+      // Every remaining free seat was grabbed directly in the meantime; give this person
+      // their turn back instead of losing it.
+      await revertEntryToWaiting(db, entry._id);
+      return;
+    }
   }
 }
 
-async function offerSeatToNextWaiting(db: Db | null, event: EventDocument, seatId: string): Promise<void> {
-  const entry = await claimNextWaitingEntry(db, event._id);
-  if (!entry) return; // nobody waiting; seat just stays free
-
+/** Returns false (entry left OFFERED for the caller to retry or revert) if the seat was taken meanwhile. */
+async function offerSeatToEntry(
+  db: Db | null,
+  event: EventDocument,
+  entry: WaitlistEntryDocument,
+  seatId: string
+): Promise<boolean> {
   try {
     const reservation = await createReservation({
       eventId: event._id,
@@ -301,13 +366,13 @@ async function offerSeatToNextWaiting(db: Db | null, event: EventDocument, seatI
       offerExpiresAt: new Date(reservation.expiresAt),
     });
     await sendWaitlistOfferEmail({ entry, event, seatId, reservation });
+    return true;
   } catch (error) {
     if (error instanceof Error && error.message === "SEAT_ALREADY_TAKEN") {
-      // Someone grabbed this seat directly between the finalize check and now; give this
-      // person their turn back instead of losing it.
-      await revertEntryToWaiting(db, entry._id);
-      return;
+      // Someone grabbed this seat directly between the free-seat check and now.
+      return false;
     }
+    await revertEntryToWaiting(db, entry._id);
     throw error;
   }
 }
