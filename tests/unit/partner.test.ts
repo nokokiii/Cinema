@@ -139,6 +139,22 @@ describe("webhook URL and signature", () => {
       expect(isPrivateAddress(ip)).toBe(false);
     }
   });
+
+  it("catches IPv4 hidden in IPv6 the way the URL parser spells it", () => {
+    // new URL("https://[::ffff:169.254.169.254]/").hostname === "[::ffff:a9fe:a9fe]"
+    for (const ip of ["::ffff:a9fe:a9fe", "::ffff:7f00:1", "::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::1"]) {
+      expect(isPrivateAddress(ip)).toBe(true);
+    }
+    for (const raw of ["https://[::ffff:127.0.0.1]/hook", "https://[::ffff:169.254.169.254]/latest"]) {
+      const previous = process.env.NODE_ENV;
+      Object.assign(process.env, { NODE_ENV: "production" });
+      try {
+        expect(checkWebhookUrlShape(raw)).toBe("url must point to a public host");
+      } finally {
+        Object.assign(process.env, { NODE_ENV: previous });
+      }
+    }
+  });
 });
 
 describe("partner reservations", () => {

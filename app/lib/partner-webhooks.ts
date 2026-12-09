@@ -8,7 +8,7 @@
 // response, so a slow or broken partner endpoint can never fail or slow down a sale.
 import { createHash, createHmac, randomBytes } from "crypto";
 import { lookup } from "dns/promises";
-import { isIP } from "net";
+import { BlockList, isIP } from "net";
 import { after } from "next/server";
 import { getDb } from "./mongodb";
 import { ReservationDocument } from "./types";
@@ -93,40 +93,50 @@ function allowPrivateTargets(): boolean {
   return process.env.NODE_ENV !== "production" || process.env.PARTNER_WEBHOOKS_ALLOW_PRIVATE === "true";
 }
 
-function isPrivateIPv4(ip: string): boolean {
-  const [a, b] = ip.split(".").map(Number);
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 198 && (b === 18 || b === 19)) ||
-    a >= 224
-  );
+// Ranges are matched by BlockList on the parsed address, not on its spelling: the URL parser
+// rewrites [::ffff:127.0.0.1] as [::ffff:7f00:1], which a text prefix check would miss.
+const PRIVATE_IPV4 = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8], // "this network"
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10], // carrier-grade NAT
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16], // link-local, cloud metadata
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 4], // multicast
+  ["240.0.0.0", 4], // reserved, broadcast
+] as const) {
+  PRIVATE_IPV4.addSubnet(network, prefix, "ipv4");
+}
+
+// Kept apart from PRIVATE_IPV4 because BlockList also applies IPv6 rules to IPv4 addresses
+// (as ::ffff:a.b.c.d), so one shared list with ::ffff:0:0/96 would block every IPv4 address.
+const PRIVATE_IPV6 = new BlockList();
+for (const [network, prefix] of [
+  ["::", 96], // unspecified, loopback and IPv4-compatible (::a.b.c.d)
+  ["::ffff:0:0", 96], // IPv4-mapped
+  ["64:ff9b::", 96], // NAT64, embeds an IPv4 address
+  ["64:ff9b:1::", 48],
+  ["100::", 64], // discard
+  ["2001:db8::", 32], // documentation
+  ["2002::", 16], // 6to4, embeds an IPv4 address
+  ["fc00::", 7], // unique local
+  ["fe80::", 10], // link-local
+  ["ff00::", 8], // multicast
+] as const) {
+  PRIVATE_IPV6.addSubnet(network, prefix, "ipv6");
 }
 
 export function isPrivateAddress(ip: string): boolean {
   const version = isIP(ip);
-  if (version === 4) return isPrivateIPv4(ip);
-  if (version === 6) {
-    const lower = ip.toLowerCase();
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-    if (mapped) return isPrivateIPv4(mapped[1]);
-    return (
-      lower === "::" ||
-      lower === "::1" ||
-      lower.startsWith("fc") ||
-      lower.startsWith("fd") ||
-      lower.startsWith("fe8") ||
-      lower.startsWith("fe9") ||
-      lower.startsWith("fea") ||
-      lower.startsWith("feb") ||
-      lower.startsWith("ff")
-    );
-  }
+  if (version === 4) return PRIVATE_IPV4.check(ip, "ipv4");
+  if (version === 6) return PRIVATE_IPV6.check(ip, "ipv6");
   return false;
 }
 
