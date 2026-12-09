@@ -148,3 +148,7 @@ Webhooks can be tested with a https://webhook.site URL registered via `POST /api
   and are sent after the response, with retries.
 - Expiry is read-triggered (as in Etap IV): partner/MCP traffic and `GET /api/events/:id` run a throttled sweep, and the
   daily cron (`/api/cron/advance-waitlists`) runs it too and retries pending webhook deliveries.
+- The 60 req/min per-key limit is a sliding window stored in MongoDB (`partnerRateLimits`, one atomic update per
+  request), so every Vercel instance counts against the same budget (`app/lib/partner-rate-limit.ts`).
+- Webhook URLs are checked against private, loopback, link-local and IPv4-in-IPv6 ranges with `net.BlockList`, at
+  registration and again before every delivery.
