@@ -30,7 +30,7 @@ import {
   purchaseReservation,
 } from "@/app/lib/events-service";
 
-const EVENT_ID = "seans-2026-12-04-1900";
+const EVENT_ID = "seans-2026-12-13-1700";
 const PARTNER_A = { id: "partner-a" };
 const PARTNER_B = { id: "partner-b" };
 const customer = (seatId: string) => ({ eventId: EVENT_ID, seatId, customerName: "Jan Kowalski", email: "jan@example.com" });

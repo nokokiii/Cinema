@@ -52,7 +52,7 @@ async function api(
 // ---------------------------------------------------------------------------
 // Stałe testowe
 // ---------------------------------------------------------------------------
-const VALID_EVENT_ID = "seans-2026-11-21-1800";
+const VALID_EVENT_ID = "seans-2026-12-12-1800";
 
 // Pomocnik: rezerwuje unikalny fotel na potrzeby testu
 let seatCounter = 1;

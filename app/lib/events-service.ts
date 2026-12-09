@@ -29,44 +29,52 @@ export function generateCinemaSeats(): string[] {
   return seats;
 }
 
-/**
- * Default sample screening events matching project requirements:
- * 3 screenings across 2 cinema halls with 8x10 seats each.
- */
-export const INITIAL_EVENTS: EventDocument[] = [
-  {
-    _id: "seans-2026-11-21-1800",
+const FILMS = {
+  kosmiczna: {
     title: "Kosmiczna podróż",
-    startsAt: "2026-11-21T18:00:00.000Z",
-    hall: "Sala 1",
-    seats: generateCinemaSeats(),
     description: "Epicka podróż przez czasoprzestrzeń w poszukiwaniu nowego domu dla ludzkości.",
     durationMinutes: 169,
     genre: "Sci-Fi / Przygodowy",
-    priceMinor: 3200,
   },
-  {
-    _id: "seans-2026-11-21-2030",
+  diuna: {
     title: "Diuna: Część Druga",
-    startsAt: "2026-11-21T20:30:00.000Z",
-    hall: "Sala 2",
-    seats: generateCinemaSeats(),
     description: "Paul Atryda jednoczy siły z Chani i Fremenami, aby dokonać zemsty na spiskowcach.",
     durationMinutes: 166,
     genre: "Sci-Fi / Akcja",
-    priceMinor: 3200,
   },
-  {
-    _id: "seans-2026-11-22-1915",
+  oppenheimer: {
     title: "Oppenheimer",
-    startsAt: "2026-11-22T19:15:00.000Z",
-    hall: "Sala 1",
-    seats: generateCinemaSeats(),
     description: "Historia amerykańskiego fizyka J. Roberta Oppenheimera i prac nad bombą atomową.",
     durationMinutes: 180,
     genre: "Biograficzny / Dramat",
-    priceMinor: 3200,
   },
+} as const;
+
+/**
+ * One 80-seat screening. The id carries the local (Europe/Warsaw) date and time;
+ * `startsAt` is UTC (December/January: Warsaw = UTC+1, so 20:00 local = 19:00Z).
+ */
+function screening(id: string, film: keyof typeof FILMS, startsAt: string, hall: "Sala 1" | "Sala 2"): EventDocument {
+  return { _id: id, ...FILMS[film], startsAt, hall, seats: generateCinemaSeats(), priceMinor: 3200 };
+}
+
+/**
+ * Sample screenings: 3 films in 2 halls with 8x10 seats each, all upcoming so the site, the
+ * partner API and AI assistants always have something to book. Every entry is upserted on start
+ * (ensureInitialEventsSeeded), so a screening removed from this list must also be deleted from
+ * the database by hand, or it simply stays there.
+ */
+export const INITIAL_EVENTS: EventDocument[] = [
+  screening("seans-2026-12-11-2000", "kosmiczna", "2026-12-11T19:00:00.000Z", "Sala 2"),
+  screening("seans-2026-12-12-1800", "diuna", "2026-12-12T17:00:00.000Z", "Sala 1"),
+  screening("seans-2026-12-12-2030", "oppenheimer", "2026-12-12T19:30:00.000Z", "Sala 2"),
+  screening("seans-2026-12-13-1700", "kosmiczna", "2026-12-13T16:00:00.000Z", "Sala 1"),
+  screening("seans-2026-12-13-2000", "diuna", "2026-12-13T19:00:00.000Z", "Sala 2"),
+  screening("seans-2026-12-18-1900", "oppenheimer", "2026-12-18T18:00:00.000Z", "Sala 1"),
+  screening("seans-2026-12-19-1830", "kosmiczna", "2026-12-19T17:30:00.000Z", "Sala 2"),
+  screening("seans-2026-12-20-2000", "diuna", "2026-12-20T19:00:00.000Z", "Sala 1"),
+  screening("seans-2027-01-09-1900", "oppenheimer", "2027-01-09T18:00:00.000Z", "Sala 2"),
+  screening("seans-2027-01-10-1800", "kosmiczna", "2027-01-10T17:00:00.000Z", "Sala 1"),
   {
     // Etap IV: fixed test event with exactly 2 seats, per the project brief, for exercising
     // the sold-out / waitlist flow without needing to fill an 80-seat hall first.
@@ -78,52 +86,6 @@ export const INITIAL_EVENTS: EventDocument[] = [
     description: "Wydarzenie testowe z dokładnie dwoma miejscami, do testowania listy oczekujących.",
     durationMinutes: 90,
     genre: "Test",
-    priceMinor: 3200,
-  },
-  // Etap V: upcoming screenings, so partners and AI assistants ("find me a seat for Friday")
-  // have something in the future to search for. Times are UTC (18:00 UTC = 19:00 in Warsaw).
-  {
-    _id: "seans-2026-12-04-1900",
-    title: "Kosmiczna podróż",
-    startsAt: "2026-12-04T18:00:00.000Z",
-    hall: "Sala 1",
-    seats: generateCinemaSeats(),
-    description: "Epicka podróż przez czasoprzestrzeń w poszukiwaniu nowego domu dla ludzkości.",
-    durationMinutes: 169,
-    genre: "Sci-Fi / Przygodowy",
-    priceMinor: 3200,
-  },
-  {
-    _id: "seans-2026-12-04-2130",
-    title: "Diuna: Część Druga",
-    startsAt: "2026-12-04T20:30:00.000Z",
-    hall: "Sala 2",
-    seats: generateCinemaSeats(),
-    description: "Paul Atryda jednoczy siły z Chani i Fremenami, aby dokonać zemsty na spiskowcach.",
-    durationMinutes: 166,
-    genre: "Sci-Fi / Akcja",
-    priceMinor: 3200,
-  },
-  {
-    _id: "seans-2026-12-05-1700",
-    title: "Oppenheimer",
-    startsAt: "2026-12-05T16:00:00.000Z",
-    hall: "Sala 1",
-    seats: generateCinemaSeats(),
-    description: "Historia amerykańskiego fizyka J. Roberta Oppenheimera i prac nad bombą atomową.",
-    durationMinutes: 180,
-    genre: "Biograficzny / Dramat",
-    priceMinor: 3200,
-  },
-  {
-    _id: "seans-2026-12-11-2000",
-    title: "Kosmiczna podróż",
-    startsAt: "2026-12-11T19:00:00.000Z",
-    hall: "Sala 2",
-    seats: generateCinemaSeats(),
-    description: "Epicka podróż przez czasoprzestrzeń w poszukiwaniu nowego domu dla ludzkości.",
-    durationMinutes: 169,
-    genre: "Sci-Fi / Przygodowy",
     priceMinor: 3200,
   },
 ];

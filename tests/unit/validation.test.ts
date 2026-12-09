@@ -6,7 +6,7 @@ import {
 } from "@/app/lib/validation";
 
 const withoutSeat = {
-  eventId: "seans-2026-11-21-1800",
+  eventId: "seans-2026-12-12-1800",
   customerName: "Jan Kowalski",
   email: "Jan@Example.com ",
 };
@@ -20,7 +20,7 @@ function expectError(body: unknown, pattern: RegExp) {
 }
 
 describe("isValidEventId", () => {
-  it.each(["seans-2026-11-21-1800", "nonexistent-event-abc123"])("akceptuje %s", (id) => {
+  it.each(["seans-2026-12-12-1800", "nonexistent-event-abc123"])("akceptuje %s", (id) => {
     expect(isValidEventId(id)).toBe(true);
   });
 
@@ -59,7 +59,7 @@ describe("validateCreateReservationPayload", () => {
     expect(validateCreateReservationPayload(validPayload)).toEqual({
       ok: true,
       value: {
-        eventId: "seans-2026-11-21-1800",
+        eventId: "seans-2026-12-12-1800",
         seatIds: ["A1"],
         customerName: "Jan Kowalski",
         email: "jan@example.com",

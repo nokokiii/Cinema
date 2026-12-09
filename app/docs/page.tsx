@@ -121,7 +121,7 @@ curl -X POST ${BASE}/api/partner/v1/reservations \\
   -H "Authorization: Bearer $PARTNER_KEY" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: 7f9c1c2e-order-1042" \\
-  -d '{"eventId":"seans-2026-12-04-1900","seatId":"A5","customerName":"Jan Kowalski","email":"jan@example.com"}'
+  -d '{"eventId":"seans-2026-12-13-1700","seatId":"A5","customerName":"Jan Kowalski","email":"jan@example.com"}'
 # 201 {"reservationId":"3b1f…","expiresAt":"2026-12-04T17:15:00.000Z"}
 
 curl -X POST ${BASE}/api/partner/v1/reservations/3b1f…/confirm \\
@@ -182,9 +182,9 @@ curl -X POST ${BASE}/api/partner/v1/reservations/3b1f…/confirm \\
             <Code>{`
 [
   {
-    "_id": "seans-2026-12-04-1900",
+    "_id": "seans-2026-12-13-1700",
     "title": "Kosmiczna podróż",
-    "startsAt": "2026-12-04T18:00:00.000Z",
+    "startsAt": "2026-12-13T16:00:00.000Z",
     "hall": "Sala 1",
     "seats": ["A1", "A2", "…", "H10"],
     "description": "…",
@@ -200,7 +200,7 @@ curl -X POST ${BASE}/api/partner/v1/reservations/3b1f…/confirm \\
               Szczegóły seansu i zajęte miejsca, to samo co publiczne <C>GET /api/events/:id</C>. Wolne miejsca to{" "}
               <C>event.seats</C> bez <C>takenSeats</C>.
             </p>
-            <Code>{`{ "event": { "_id": "seans-2026-12-04-1900", "…": "…" }, "takenSeats": ["A1", "C4"], "soldOut": false }`}</Code>
+            <Code>{`{ "event": { "_id": "seans-2026-12-13-1700", "…": "…" }, "takenSeats": ["A1", "C4"], "soldOut": false }`}</Code>
           </Endpoint>
         </Section>
 
@@ -216,7 +216,7 @@ Authorization: Bearer <klucz>
 Content-Type: application/json
 Idempotency-Key: <opcjonalny, np. id zamówienia>
 
-{ "eventId": "seans-2026-12-04-1900", "seatId": "A5", "customerName": "Jan Kowalski", "email": "jan@example.com" }
+{ "eventId": "seans-2026-12-13-1700", "seatId": "A5", "customerName": "Jan Kowalski", "email": "jan@example.com" }
 
 201 Created
 { "reservationId": "3b1f6c1e-0c55-4a57-9a39-0d4c3b1d2e7f", "expiresAt": "2026-12-04T17:15:00.000Z" }
@@ -298,7 +298,7 @@ POST /api/partner/v1/webhooks
   "createdAt": "2026-12-04T17:03:12.512Z",
   "data": {
     "reservationId": "3b1f6c1e-0c55-4a57-9a39-0d4c3b1d2e7f",
-    "eventId": "seans-2026-12-04-1900",
+    "eventId": "seans-2026-12-13-1700",
     "seatId": "A5",
     "status": "paid",
     "expiresAt": "2026-12-04T17:15:00.000Z",

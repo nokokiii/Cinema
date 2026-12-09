@@ -32,7 +32,7 @@ function resetStore() {
   global._inMemoryStore = undefined;
 }
 
-const VALID_EVENT_ID = "seans-2026-11-21-1800";
+const VALID_EVENT_ID = "seans-2026-12-12-1800";
 const VALID_SEAT = "A1";
 
 async function makeReservation(
@@ -654,9 +654,9 @@ describe("getEventById – testy podstawowe", () => {
   });
 
   it("Wszystkie trzy eventy są dostępne w domyślnym store", async () => {
-    const e1 = await getEventById("seans-2026-11-21-1800");
-    const e2 = await getEventById("seans-2026-11-21-2030");
-    const e3 = await getEventById("seans-2026-11-22-1915");
+    const e1 = await getEventById("seans-2026-12-12-1800");
+    const e2 = await getEventById("seans-2026-12-12-2030");
+    const e3 = await getEventById("seans-2026-12-13-1700");
     expect(e1).not.toBeNull();
     expect(e2).not.toBeNull();
     expect(e3).not.toBeNull();
